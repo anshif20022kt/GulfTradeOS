@@ -1,0 +1,92 @@
+# Local stack: GulfTradeOS PostgreSQL, Odoo PostgreSQL, Odoo 18, and the API.
+# Run from the repository root:
+#   docker compose --env-file .env -f infra/docker-compose.yml up --build
+
+services:
+  app-db:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: gulftrade
+      POSTGRES_PASSWORD: ${APP_DB_PASSWORD:-local-app-db-change-me}
+      POSTGRES_DB: gulftradeos
+    ports:
+      - "5433:5432"
+    volumes:
+      - app-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gulftrade -d gulftradeos"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  odoo-db:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${ODOO_DB_PASSWORD:-local-odoo-db-change-me}
+      POSTGRES_DB: postgres
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  odoo:
+    image: odoo:18.0
+    depends_on:
+      odoo-db:
+        condition: service_healthy
+    environment:
+      HOST: odoo-db
+      PORT: "5432"
+      USER: odoo
+      PASSWORD: ${ODOO_DB_PASSWORD:-local-odoo-db-change-me}
+      ODOO_DB: ${ODOO_DB:-gulftrade}
+      ODOO_PASSWORD: ${ODOO_PASSWORD:-local-odoo-admin-change-me}
+      ODOO_MASTER_PASSWORD: ${ODOO_MASTER_PASSWORD:-local-odoo-master-change-me}
+    ports:
+      - "8069:8069"
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - ./odoo/init.py:/mnt/init.py:ro
+    command: ["python3", "/mnt/init.py"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8069/web/health', timeout=5)"]
+      interval: 20s
+      timeout: 10s
+      retries: 30
+      start_period: 180s
+
+  api:
+    build:
+      context: ../apps/api
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://gulftrade:${APP_DB_PASSWORD:-local-app-db-change-me}@app-db:5432/gulftradeos
+      ODOO_URL: http://odoo:8069
+      ODOO_DB: ${ODOO_DB:-gulftrade}
+      ODOO_USERNAME: ${ODOO_USERNAME:-admin}
+      ODOO_PASSWORD: ${ODOO_PASSWORD:-local-odoo-admin-change-me}
+      UPLOAD_DIR: /data/uploads
+    ports:
+      - "8000:8000"
+    depends_on:
+      app-db:
+        condition: service_healthy
+    volumes:
+      - uploads:/data/uploads
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/live', timeout=5)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  app-db-data:
+  odoo-db-data:
+  odoo-data:
+  uploads:

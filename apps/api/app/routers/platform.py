@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app.bootstrap import get_odoo, sync_companies
+from app.bootstrap import sync_companies
 from app.config import get_settings
 from app.db import SessionLocal, database_ready, get_db
 from app.deps import get_current_user
 from app.models import Company, Membership, User
-from app.odoo_client import OdooError
+from app.odoo_client import OdooClient, OdooError
 from app.schemas import LoginRequest, N8nEvent, UserCreate
 from app.security import create_token, hash_password, secret_matches, verify_password
 from app.services.integrations import record_event
@@ -56,13 +56,26 @@ def health():
         db_ok = True
     except Exception:
         db_ok = False
+    client = None
     try:
-        version = get_odoo().ping()
-        get_odoo().uid()
+        # A short timeout keeps /health from hanging when Odoo is still starting.
+        settings = get_settings()
+        client = OdooClient(
+            settings.odoo_url,
+            settings.odoo_db,
+            settings.odoo_username,
+            settings.odoo_password,
+            timeout=5,
+        )
+        version = client.ping()
+        client.uid()
         odoo_ok = True
         odoo_version = version.get("server_version")
     except OdooError as exc:
         odoo_error = exc.message
+    finally:
+        if client is not None:
+            client.close()
     body = {
         "status": "ok" if db_ok and odoo_ok else "degraded",
         "app_database": db_ok,

@@ -1,8 +1,14 @@
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# apps/api/app/config.py -> repository root is three levels up.
+ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Always read the repository root .env, even when commands are run from apps/api.
+    model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 
     environment: str = "local"
     log_level: str = "INFO"
